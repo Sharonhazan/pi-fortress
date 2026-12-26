@@ -39,7 +39,7 @@
           </div>
         </div>
 
-   <div class="terminal-window">
+        <div class="terminal-window">
             <div class="terminal-header">
               <div class="terminal-buttons">
                 <span></span>
@@ -50,18 +50,18 @@
             </div>
             <div class="terminal-body">
               <div class="terminal-line"><span class="prompt">$</span> sudo ./pi-fortress.sh</div>
-              <div class="terminal-line output"><b>Starting Pi Fortress...</b></div>
-              <div class="terminal-line output">✓ Updating system packages</div>
-              <div class="terminal-line output">✓ Hardening SSH configuration</div>
-              <div class="terminal-line output">✓ Detected SSH port: 22</div>
-              <div class="terminal-line output">✓ SSH config validated, service restarted</div>
-              <div class="terminal-line output">✓ Installing Fail2Ban</div>
-              <div class="terminal-line output">✓ Setting up UFW firewall</div>
-              <div class="terminal-line output">✓ Installing security tools</div>
-              <div class="terminal-line output">✓ Applying network hardening</div>
+              <div class="terminal-line output"><b>[+] Starting Raspberry Pi Security Hardening (v1.1.0)</b></div>
+              <div class="terminal-line output">[+] Updating system packages...</div>
+              <div class="terminal-line output">[+] Hardening SSH configuration...</div>
+              <div class="terminal-line output">[+] Detected SSH port(s): 22</div>
+              <div class="terminal-line output">[+] SSH service restarted (ssh)</div>
+              <div class="terminal-line output">[+] Installing and configuring Fail2Ban...</div>
+              <div class="terminal-line output">[+] Setting up firewall (UFW)...</div>
+              <div class="terminal-line output">[+] Installing security tools...</div>
+              <div class="terminal-line output">[+] Applying network security settings...</div>
+              <div class="terminal-line output"><b>[+] Security Hardening Complete!</b></div>
               <div class="terminal-line cursor"><span class="prompt">$</span> <span class="blink">_</span></div>
             </div>
-          </div>
         </div>
       </div>
     </div>
@@ -82,7 +82,7 @@
         <div class="feature">
           <img src="icons/fire.svg" alt="" class="icon">
           <h3>Firewall &amp; Fail2Ban</h3>
-          <p>UFW with default deny and rate-limited SSH on whichever port you actually use, plus Fail2Ban reading the journal or auth.log automatically</p>
+          <p>UFW with default deny and rate-limited SSH on whichever ports you actually use, plus Fail2Ban reading the journal or auth.log automatically</p>
         </div>
 
         <div class="feature">
@@ -106,7 +106,7 @@
         <div class="feature">
           <img src="icons/wifi.svg" alt="" class="icon">
           <h3>Optional Disables</h3>
-          <p>Turn off Bluetooth and WiFi if not needed, or skip the prompts entirely with a flag</p>
+          <p>Turn off Bluetooth and WiFi if not needed, or skip the prompts entirely with a flag. WiFi is refused while you are connected over it</p>
         </div>
       </div>
     </div>

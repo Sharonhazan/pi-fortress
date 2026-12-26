@@ -25,6 +25,7 @@ This script transforms a fresh Raspberry Pi installation from default configurat
 - Secure file permissions and system limits
 - Unused account lockdown
 - Kernel hardening (restricted `dmesg` and kernel pointers)
+- Hardened shared memory mount options
 
 ### 🔐 SSH Hardening
 - Root login disabled
@@ -48,8 +49,7 @@ This script transforms a fresh Raspberry Pi installation from default configurat
 
 ### ⚙️ Optional Features
 - Disable Bluetooth (if not needed)
-- Disable WiFi (for Ethernet-only setups)
-- Secure shared memory
+- Disable WiFi (for Ethernet-only setups, refused if you are connected over WiFi)
 
 ## 🚀 Quick Start
 
@@ -85,6 +85,9 @@ The script asks before disabling Bluetooth and WiFi. To run it without any promp
 | `-y`, `--yes` | Answer yes to every optional prompt (disables Bluetooth and WiFi) |
 | `-n`, `--no` | Answer no to every optional prompt (leaves the radios on) |
 | `-h`, `--help` | Show usage and exit |
+
+`--yes` will not disable WiFi on a Pi whose default route runs over WiFi; that step is
+refused and reported, so an unattended run cannot cut the link it arrived on.
 
 ```bash
 sudo ./pi-fortress.sh --no
@@ -209,7 +212,7 @@ This shows:
 ✓ Password auth: Enabled initially (disable after key setup)
 ✓ Max auth tries: 3
 ✓ Login timeout: 60 seconds
-✓ Idle timeout: 5 minutes
+✓ Idle timeout: 10 minutes (300s interval x 2 missed probes)
 ✓ Strong ciphers only
 ```
 
@@ -235,7 +238,7 @@ On Bookworm, Debian no longer installs `rsyslog`, so `/var/log/auth.log` may not
 ✓ Custom ports: Easy to add
 ```
 
-The script reads the port SSH is actually listening on (via `sshd -T`) and opens that one, so a Pi already moved off port 22 will not get locked out.
+The script reads every port SSH is actually listening on (via `sshd -T`) and opens each one, so a Pi already moved off port 22 will not get locked out — including one mid-move that still answers on both the old and new port.
 
 ## 🔓 Common Tasks
 

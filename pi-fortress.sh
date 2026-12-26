@@ -105,7 +105,9 @@ confirm() {
     fi
 
     read -r -p "$prompt (y/n): " reply < /dev/tty || reply="n"
-    [[ "$reply" =~ ^[Yy]$ ]]
+    # Accept "yes" as well as "y"; silently reading a typed "yes" as no is a
+    # poor way to treat a prompt that changes the boot config
+    [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 
 # Append a line only if it is not already present, so re-runs do not duplicate config
@@ -113,6 +115,21 @@ append_once() {
     local line="$1" file="$2"
     grep -qxF "$line" "$file" 2>/dev/null && return 0
     echo "$line" >> "$file"
+}
+
+# Name the default-route interface when it is wireless. Disabling WiFi on such a
+# Pi cuts the link this script is most likely running over, and --yes would do it
+# without anyone being there to object.
+default_route_iface_if_wireless() {
+    local iface
+    for iface in $(ip -o route show default 2>/dev/null |
+        awk '{ for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1) }'); do
+        if [ -d "/sys/class/net/${iface}/wireless" ] || [ -e "/sys/class/net/${iface}/phy80211" ]; then
+            echo "$iface"
+            return 0
+        fi
+    done
+    return 1
 }
 
 if ! command -v apt-get > /dev/null 2>&1; then
@@ -165,11 +182,16 @@ if ! grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf'
     chmod 644 "$SSHD_CONFIG"
 fi
 
-# Read the port actually in use so the firewall and Fail2Ban match reality
+# Read the ports actually in use so the firewall and Fail2Ban match reality.
+# sshd prints one "port" line per Port directive, and every one needs a rule:
+# with "default deny incoming", a port left out is a port locked out.
 SSHD_BIN="$(command -v sshd || echo /usr/sbin/sshd)"
-SSH_PORT="$("$SSHD_BIN" -T 2>/dev/null | awk '/^port /{print $2; exit}' || true)"
-[ -n "$SSH_PORT" ] || SSH_PORT=22
-print_status "Detected SSH port: ${SSH_PORT}"
+SSH_PORTS=()
+mapfile -t SSH_PORTS < <("$SSHD_BIN" -T 2>/dev/null | awk '/^port /{print $2}' || true)
+[ "${#SSH_PORTS[@]}" -gt 0 ] || SSH_PORTS=(22)
+SSH_PORT="${SSH_PORTS[0]}"
+SSH_PORT_LIST="$(IFS=','; echo "${SSH_PORTS[*]}")"
+print_status "Detected SSH port(s): ${SSH_PORT_LIST}"
 
 # SSH Configuration
 cat > "$HARDENING_CONF" << 'EOF'
@@ -222,7 +244,7 @@ chmod 644 "$HARDENING_CONF"
 # Never restart sshd on a config it would reject - that is how you lose remote access
 if ! "$SSHD_BIN" -t 2> /tmp/pi-fortress-sshd-test.err; then
     print_error "sshd rejected the hardened configuration. Reverting it and stopping:"
-    cat /tmp/pi-fortress-sshd-test.err | tee -a "$LOGFILE" >&2
+    tee -a "$LOGFILE" < /tmp/pi-fortress-sshd-test.err >&2
     rm -f "$HARDENING_CONF"
     exit 1
 fi
@@ -230,10 +252,25 @@ fi
 print_status "SSH hardened. Root login disabled."
 print_warning "Password authentication still enabled. Disable after setting up SSH keys!"
 
-# The unit is ssh on Debian/Raspberry Pi OS and sshd elsewhere
+# The unit is ssh on Debian/Raspberry Pi OS and sshd elsewhere. Asking systemctl
+# directly avoids a pipeline whose producer can die of SIGPIPE once grep -q has
+# seen its match, which pipefail would then report as "unit not found".
 SSH_SERVICE="ssh"
-systemctl list-unit-files 2>/dev/null | grep -q '^ssh\.service' || SSH_SERVICE="sshd"
-systemctl restart "$SSH_SERVICE"
+systemctl cat ssh.service > /dev/null 2>&1 || SSH_SERVICE="sshd"
+
+# sshd -t passing does not guarantee the service comes back (a taken port or an
+# unreadable host key still kills it), so undo the drop-in rather than leaving a
+# headless Pi with no sshd at all
+if ! systemctl restart "$SSH_SERVICE"; then
+    print_error "${SSH_SERVICE} failed to restart - removing the hardening drop-in and retrying"
+    rm -f "$HARDENING_CONF"
+    if systemctl restart "$SSH_SERVICE"; then
+        print_error "${SSH_SERVICE} is back up with the previous configuration. Hardening was NOT applied."
+    else
+        print_error "${SSH_SERVICE} is still down. Restore SSH access from a console before disconnecting!"
+    fi
+    exit 1
+fi
 # Socket activation (Bookworm) hands off new connections, so it needs the restart too
 if systemctl is-active --quiet ssh.socket 2>/dev/null; then
     systemctl restart ssh.socket
@@ -294,7 +331,7 @@ action = %(action_)s
 
 [sshd]
 enabled = true
-port = ${SSH_PORT}
+port = ${SSH_PORT_LIST}
 filter = sshd
 ${F2B_BACKEND_LINES}
 maxretry = 3
@@ -320,15 +357,17 @@ print_status "Setting up firewall (UFW)..."
 ufw default deny incoming
 ufw default allow outgoing
 
-# Allow the port SSH is really listening on, rate-limited against brute force
-ufw limit "${SSH_PORT}/tcp" comment 'SSH (rate limited)' || ufw limit "${SSH_PORT}/tcp"
+# Allow every port SSH is really listening on, rate-limited against brute force
+for ssh_port in "${SSH_PORTS[@]}"; do
+    ufw limit "${ssh_port}/tcp" comment 'SSH (rate limited)' || ufw limit "${ssh_port}/tcp"
+done
 ufw logging low
 
 # Enable firewall
 ufw --force enable
 
 systemctl enable ufw
-print_status "Firewall configured and enabled (SSH port ${SSH_PORT} allowed)"
+print_status "Firewall configured and enabled (SSH port(s) ${SSH_PORT_LIST} allowed)"
 
 ###############################################################################
 # 6. DISABLE UNNECESSARY SERVICES
@@ -354,8 +393,13 @@ else
 
     # Disable WiFi if using ethernet only
     if confirm "Disable WiFi (only if using Ethernet)?"; then
-        append_once "dtoverlay=disable-wifi" "$CONFIG_FILE"
-        print_status "WiFi disabled (takes effect after reboot)"
+        if WIFI_IFACE="$(default_route_iface_if_wireless)"; then
+            print_warning "This Pi reaches the network over WiFi (${WIFI_IFACE}) - refusing to disable it"
+            print_warning "Connect it by Ethernet first, then re-run if you still want WiFi off"
+        else
+            append_once "dtoverlay=disable-wifi" "$CONFIG_FILE"
+            print_status "WiFi disabled (takes effect after reboot)"
+        fi
     fi
 fi
 
